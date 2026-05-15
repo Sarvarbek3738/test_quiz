@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>QuizMaster Pro</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet" />
+  <!-- Libraries -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ═══════════════ SCREEN 1: UPLOAD ═══════════════ -->
+<div id="screen-upload" class="screen active">
+  <div class="upload-container">
+    <div class="logo">
+      <span class="logo-icon">🧠</span>
+      <h1>QuizMaster <span class="accent">Pro</span></h1>
+      <p class="tagline">Test faylingizni yuklang va bilimingizni sinab ko'ring</p>
+    </div>
+
+    <div class="upload-zone" id="uploadZone">
+      <div class="upload-icon">📂</div>
+      <p class="upload-title">Fayl yuklash uchun bosing yoki sudrab tashlang</p>
+      <p class="upload-sub">Qo'llab-quvvatlanadigan formatlar: <strong>.docx · .pdf · .xlsx · .xls · .txt</strong></p>
+      <input type="file" id="fileInput" accept=".docx,.pdf,.xlsx,.xls,.txt" hidden />
+      <button class="btn-upload" onclick="document.getElementById('fileInput').click()">
+        📁 Fayl tanlash
+      </button>
+    </div>
+
+    <div id="parseStatus" class="parse-status hidden"></div>
+    <div id="parseWarning" class="parse-warning hidden"></div>
+
+    <div class="sample-formats">
+      <p class="sample-title">📋 Qo'llab-quvvatlanadigan test formatlari:</p>
+      <div class="format-cards">
+        <div class="format-card">
+          <strong>Format 1 (Raqamli)</strong>
+          <pre>1. Savol matni?
+A) Variant 1
+B) Variant 2 *
+C) Variant 3
+D) Variant 4</pre>
+        </div>
+        <div class="format-card">
+          <strong>Format 2 (Savol:)</strong>
+          <pre>Savol: Poytaxt?
+1. Samarqand
+2. Toshkent *
+3. Buxoro
+4. Namangan</pre>
+        </div>
+        <div class="format-card">
+          <strong>Format 3 (Excel A/B/C/D)</strong>
+          <pre>Savol | A | B | C | D | Javob
+...   |...|...|...|...|  B</pre>
+        </div>
+        <div class="format-card">
+          <strong>Format 4 (Jadval — To'g'ri javob)</strong>
+          <pre>№ | Savol | To'g'ri javob | Alt | Alt | Alt
+1 | Savol? | Berlin      | Wien| Rom | Paris</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════ SCREEN 2: SETTINGS ═══════════════ -->
+<div id="screen-settings" class="screen">
+  <div class="settings-container">
+    <div class="settings-header">
+      <button class="btn-back" onclick="goToUpload()">← Orqaga</button>
+      <h2>⚙️ Test sozlamalari</h2>
+      <div class="file-info" id="fileInfo"></div>
+    </div>
+
+    <div class="settings-body">
+      <!-- Question count -->
+      <div class="setting-group">
+        <label class="setting-label">📊 Savollar soni</label>
+        <div class="btn-group" id="questionCountGroup">
+          <button class="opt-btn active" data-value="10">10</button>
+          <button class="opt-btn" data-value="20">20</button>
+          <button class="opt-btn" data-value="30">30</button>
+          <button class="opt-btn" data-value="50">50</button>
+          <button class="opt-btn" data-value="all">Barchasi</button>
+        </div>
+      </div>
+
+      <!-- Time per question -->
+      <div class="setting-group">
+        <label class="setting-label">⏱ Har savol uchun vaqt</label>
+        <div class="btn-group" id="timeGroup">
+          <button class="opt-btn" data-value="10">10s</button>
+          <button class="opt-btn active" data-value="20">20s</button>
+          <button class="opt-btn" data-value="30">30s</button>
+          <button class="opt-btn" data-value="45">45s</button>
+          <button class="opt-btn" data-value="60">60s</button>
+          <button class="opt-btn custom-time-btn" data-value="custom">✏️ Boshqa</button>
+        </div>
+        <div id="customTimeInput" class="custom-input hidden">
+          <input type="number" id="customTime" min="5" max="300" placeholder="Soniya kiriting (5-300)" />
+        </div>
+      </div>
+
+      <!-- Shuffle options -->
+      <div class="setting-group toggles-row">
+        <div class="toggle-item">
+          <label class="setting-label">🔀 Variantlarni aralashtirish</label>
+          <label class="toggle-switch">
+            <input type="checkbox" id="shuffleOptions" checked />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div class="toggle-item">
+          <label class="setting-label">🔀 Savollarni aralashtirish</label>
+          <label class="toggle-switch">
+            <input type="checkbox" id="shuffleQuestions" />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+        <div class="toggle-item">
+          <label class="setting-label">💡 Natijani darhol ko'rsatish</label>
+          <label class="toggle-switch">
+            <input type="checkbox" id="showInstant" checked />
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="question-preview" id="questionPreview"></div>
+
+      <button class="btn-start" onclick="startQuiz()">
+        🚀 Testni boshlash
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════ SCREEN 3: QUIZ ═══════════════ -->
+<div id="screen-quiz" class="screen">
+  <div class="quiz-container">
+    <!-- Top bar -->
+    <div class="quiz-topbar">
+      <div class="quiz-progress-text" id="quizProgressText">Savol 1 / 10</div>
+      <div class="timer-wrap">
+        <svg class="timer-svg" viewBox="0 0 44 44">
+          <circle class="timer-bg" cx="22" cy="22" r="18"/>
+          <circle class="timer-ring" id="timerRing" cx="22" cy="22" r="18"/>
+        </svg>
+        <span class="timer-num" id="timerNum">20</span>
+      </div>
+      <div class="quiz-score" id="quizScore">0 ball</div>
+    </div>
+
+    <!-- Progress bar -->
+    <div class="progress-bar-wrap">
+      <div class="progress-bar-fill" id="progressBarFill"></div>
+    </div>
+
+    <!-- Question -->
+    <div class="question-area" id="questionArea">
+      <div class="question-num" id="questionNum">1</div>
+      <div class="question-text" id="questionText">Savol matni...</div>
+    </div>
+
+    <!-- Options -->
+    <div class="options-grid" id="optionsGrid"></div>
+  </div>
+</div>
+
+<!-- ═══════════════ SCREEN 4: RESULTS ═══════════════ -->
+<div id="screen-results" class="screen">
+  <div class="results-container">
+    <div class="results-header">
+      <div class="score-circle">
+        <div class="score-percent" id="scorePercent">0%</div>
+        <div class="score-fraction" id="scoreFraction">0/0</div>
+        <div class="score-grade" id="scoreGrade">F</div>
+      </div>
+      <div class="grade-message" id="gradeMessage"></div>
+    </div>
+
+    <div class="stats-cards">
+      <div class="stat-card correct">
+        <span class="stat-icon">✅</span>
+        <span class="stat-num" id="statCorrect">0</span>
+        <span class="stat-label">To'g'ri</span>
+      </div>
+      <div class="stat-card wrong">
+        <span class="stat-icon">❌</span>
+        <span class="stat-num" id="statWrong">0</span>
+        <span class="stat-label">Noto'g'ri</span>
+      </div>
+      <div class="stat-card skipped">
+        <span class="stat-icon">⏭</span>
+        <span class="stat-num" id="statSkipped">0</span>
+        <span class="stat-label">O'tkazilgan</span>
+      </div>
+      <div class="stat-card time">
+        <span class="stat-icon">⏱</span>
+        <span class="stat-num" id="statAvgTime">0s</span>
+        <span class="stat-label">O'rtacha vaqt</span>
+      </div>
+    </div>
+
+    <div class="errors-section" id="errorsSection">
+      <h3 class="errors-title">📝 Xatolar tahlili</h3>
+      <div id="errorsList"></div>
+    </div>
+
+    <div class="results-actions">
+      <button class="btn-action btn-retry" onclick="retryQuiz()">🔄 Qayta urinish</button>
+      <button class="btn-action btn-errors" onclick="retryErrors()" id="btnRetryErrors">📝 Xatolarni qayta ishlash</button>
+      <button class="btn-action btn-home" onclick="goToUpload()">🏠 Bosh sahifa</button>
+    </div>
+  </div>
+</div>
+
+<script src="parser.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
