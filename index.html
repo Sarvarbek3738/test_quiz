@@ -83,9 +83,27 @@ D) Variant 4</pre>
     </div>
 
     <div class="settings-body">
+
+      <!-- ORDER MODE -->
+      <div class="setting-group">
+        <label class="setting-label">🔢 Savollar tartibi</label>
+        <div class="order-mode-wrap">
+          <button class="order-btn active" id="orderSeq" onclick="setOrderMode('sequential')">
+            <span class="order-icon">📋</span>
+            <span class="order-title">Ketma-ketlik</span>
+            <span class="order-desc">Savollar o'z tartibida</span>
+          </button>
+          <button class="order-btn" id="orderRnd" onclick="setOrderMode('random')">
+            <span class="order-icon">🔀</span>
+            <span class="order-title">Tasodifiy</span>
+            <span class="order-desc">Savollar aralashtiriladi</span>
+          </button>
+        </div>
+      </div>
+
       <!-- Question count -->
       <div class="setting-group">
-        <label class="setting-label">📊 Savollar soni</label>
+        <label class="setting-label">📊 Savollar soni (guruh hajmi)</label>
         <div class="btn-group" id="questionCountGroup">
           <button class="opt-btn active" data-value="10">10</button>
           <button class="opt-btn" data-value="20">20</button>
@@ -93,6 +111,12 @@ D) Variant 4</pre>
           <button class="opt-btn" data-value="50">50</button>
           <button class="opt-btn" data-value="all">Barchasi</button>
         </div>
+      </div>
+
+      <!-- GROUP SELECTOR (only in sequential mode) -->
+      <div class="setting-group" id="groupSelectorWrap" style="display:none">
+        <label class="setting-label">📂 Guruh tanlash</label>
+        <div class="group-grid" id="groupGrid"></div>
       </div>
 
       <!-- Time per question -->
@@ -111,19 +135,12 @@ D) Variant 4</pre>
         </div>
       </div>
 
-      <!-- Shuffle options -->
+      <!-- Toggles -->
       <div class="setting-group toggles-row">
         <div class="toggle-item">
           <label class="setting-label">🔀 Variantlarni aralashtirish</label>
           <label class="toggle-switch">
             <input type="checkbox" id="shuffleOptions" checked />
-            <span class="toggle-slider"></span>
-          </label>
-        </div>
-        <div class="toggle-item">
-          <label class="setting-label">🔀 Savollarni aralashtirish</label>
-          <label class="toggle-switch">
-            <input type="checkbox" id="shuffleQuestions" />
             <span class="toggle-slider"></span>
           </label>
         </div>

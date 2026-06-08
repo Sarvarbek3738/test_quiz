@@ -6,19 +6,20 @@
 //  STATE
 // ═══════════════════════════════════════════════════════
 const State = {
-  allQuestions: [],       // parsed from file
-  quizQuestions: [],      // selected & shuffled subset
+  allQuestions: [],
+  quizQuestions: [],
   settings: {
     questionCount: 10,
     timePerQuestion: 20,
     shuffleOptions: true,
-    shuffleQuestions: false,
+    orderMode: 'sequential',   // 'sequential' | 'random'
+    selectedGroup: 0,          // group index (0-based), used in sequential mode
     showInstant: true,
   },
   current: {
     index: 0,
     score: 0,
-    answers: [],          // { questionIdx, chosen, correct, time }
+    answers: [],
     timerInterval: null,
     timeLeft: 20,
     questionStartTime: 0,
@@ -103,6 +104,15 @@ async function handleFile(file) {
       parseWarning.classList.remove('hidden');
     }
 
+    // Warn if significantly fewer questions than expected
+    const stored = localStorage.getItem('qmp_last_count');
+    if (stored && parseInt(stored) > questions.length + 5) {
+      parseWarning.textContent = (parseWarning.textContent ? parseWarning.textContent + ' | ' : '') +
+        `⚠️ Avval ${stored} ta savol bor edi, hozir ${questions.length} ta o'qildi. Fayl formatini tekshiring.`;
+      parseWarning.classList.remove('hidden');
+    }
+    localStorage.setItem('qmp_last_count', questions.length);
+
     // Go to settings after short delay
     setTimeout(() => showSettings(), 800);
 
@@ -126,23 +136,20 @@ function showSettings() {
   document.getElementById('fileInfo').textContent =
     `📄 ${State.fileName} — ${q.length} ta savol mavjud`;
 
-  // Update question count buttons
+  // Order mode buttons
+  setOrderMode(State.settings.orderMode, false);
+
+  // Question count buttons
   const countGroup = document.getElementById('questionCountGroup');
   countGroup.querySelectorAll('.opt-btn').forEach(btn => {
     const val = btn.dataset.value;
-    if (val === 'all') {
-      btn.textContent = `Barchasi (${q.length})`;
-    }
-    if (val !== 'all' && parseInt(val) > q.length) {
-      btn.disabled = true;
-      btn.style.opacity = '0.4';
-    } else {
-      btn.disabled = false;
-      btn.style.opacity = '1';
-    }
+    if (val === 'all') btn.textContent = `Barchasi (${q.length})`;
+    const tooMany = val !== 'all' && parseInt(val) > q.length;
+    btn.disabled = tooMany;
+    btn.style.opacity = tooMany ? '0.4' : '1';
   });
 
-  // Restore or set default question count
+  // Restore question count
   const savedCount = State.settings.questionCount;
   let activeCountVal;
   if (savedCount === 'all') {
@@ -156,7 +163,7 @@ function showSettings() {
   }
   selectBtn(countGroup, activeCountVal);
 
-  // Restore time selection
+  // Restore time
   const savedTime = State.settings.timePerQuestion;
   const timeGroup = document.getElementById('timeGroup');
   const knownTimes = [10, 20, 30, 45, 60];
@@ -171,11 +178,65 @@ function showSettings() {
 
   // Restore toggles
   document.getElementById('shuffleOptions').checked = State.settings.shuffleOptions;
-  document.getElementById('shuffleQuestions').checked = State.settings.shuffleQuestions;
-  document.getElementById('showInstant').checked = State.settings.showInstant;
+  document.getElementById('showInstant').checked    = State.settings.showInstant;
 
+  // Build group selector
+  buildGroupSelector();
   updatePreview();
   showScreen('screen-settings');
+}
+
+// ── Order mode ──
+function setOrderMode(mode, rebuild = true) {
+  State.settings.orderMode = mode;
+  document.getElementById('orderSeq').classList.toggle('active', mode === 'sequential');
+  document.getElementById('orderRnd').classList.toggle('active', mode === 'random');
+
+  const wrap = document.getElementById('groupSelectorWrap');
+  wrap.style.display = mode === 'sequential' ? 'flex' : 'none';
+
+  if (rebuild) {
+    buildGroupSelector();
+    updatePreview();
+  }
+}
+
+// ── Build group buttons ──
+function buildGroupSelector() {
+  const grid = document.getElementById('groupGrid');
+  grid.innerHTML = '';
+
+  const total = State.allQuestions.length;
+  const s = State.settings;
+  const count = s.questionCount === 'all' ? total : Math.min(parseInt(s.questionCount) || total, total);
+
+  if (count >= total) {
+    // Only one group = all questions, hide selector
+    document.getElementById('groupSelectorWrap').style.display = 'none';
+    State.settings.selectedGroup = 0;
+    return;
+  }
+
+  if (s.orderMode !== 'sequential') return;
+  document.getElementById('groupSelectorWrap').style.display = 'flex';
+
+  const groupCount = Math.ceil(total / count);
+
+  for (let g = 0; g < groupCount; g++) {
+    const from = g * count + 1;
+    const to   = Math.min((g + 1) * count, total);
+    const btn  = document.createElement('button');
+    btn.className = 'group-btn' + (g === State.settings.selectedGroup ? ' active' : '');
+    btn.innerHTML = `${g + 1}-guruh<span class="g-range">${from}–${to}</span>`;
+    btn.onclick = () => {
+      State.settings.selectedGroup = g;
+      grid.querySelectorAll('.group-btn').forEach((b, i) =>
+        b.classList.toggle('active', i === g)
+      );
+      updatePreview();
+    };
+    grid.appendChild(btn);
+  }
 }
 
 // Button group selection
@@ -184,6 +245,8 @@ document.getElementById('questionCountGroup').addEventListener('click', e => {
   if (!btn || btn.disabled) return;
   selectBtn(document.getElementById('questionCountGroup'), btn.dataset.value);
   State.settings.questionCount = btn.dataset.value === 'all' ? 'all' : parseInt(btn.dataset.value);
+  State.settings.selectedGroup = 0;
+  buildGroupSelector();
   updatePreview();
 });
 
@@ -211,26 +274,35 @@ document.getElementById('customTime').addEventListener('input', e => {
 document.getElementById('shuffleOptions').addEventListener('change', e => {
   State.settings.shuffleOptions = e.target.checked;
 });
-document.getElementById('shuffleQuestions').addEventListener('change', e => {
-  State.settings.shuffleQuestions = e.target.checked;
-});
 document.getElementById('showInstant').addEventListener('change', e => {
   State.settings.showInstant = e.target.checked;
 });
 
 function selectBtn(group, value) {
-  group.querySelectorAll('.opt-btn').forEach(b => {
-    b.classList.toggle('active', b.dataset.value === value);
-  });
+  group.querySelectorAll('.opt-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.value === value)
+  );
 }
 
 function updatePreview() {
   const total = State.allQuestions.length;
-  const count = State.settings.questionCount === 'all' ? total : Math.min(State.settings.questionCount, total);
-  const time = State.settings.timePerQuestion;
+  const s = State.settings;
+  const count = s.questionCount === 'all' ? total : Math.min(parseInt(s.questionCount) || total, total);
+  const time = s.timePerQuestion;
   const totalTime = Math.round(count * time / 60);
+
+  let groupInfo = '';
+  if (s.orderMode === 'sequential' && count < total) {
+    const g = s.selectedGroup;
+    const from = g * count + 1;
+    const to   = Math.min((g + 1) * count, total);
+    groupInfo = ` · 📂 <strong>${g + 1}-guruh</strong> (${from}–${to})`;
+  } else if (s.orderMode === 'random') {
+    groupInfo = ` · 🔀 <strong>Tasodifiy</strong>`;
+  }
+
   document.getElementById('questionPreview').innerHTML =
-    `📊 <strong>${count}</strong> ta savol · ⏱ Har biri <strong>${time}s</strong> · Jami taxminan <strong>~${totalTime} daqiqa</strong>`;
+    `📊 <strong>${count}</strong> ta savol · ⏱ Har biri <strong>${time}s</strong> · ~<strong>${totalTime} daqiqa</strong>${groupInfo}`;
 }
 
 // ═══════════════════════════════════════════════════════
@@ -238,29 +310,33 @@ function updatePreview() {
 // ═══════════════════════════════════════════════════════
 function startQuiz() {
   const s = State.settings;
-  let questions = [...State.allQuestions];
+  const total = State.allQuestions.length;
+  const count = s.questionCount === 'all' ? total : Math.min(parseInt(s.questionCount) || total, total);
 
-  if (s.shuffleQuestions) questions = shuffle(questions);
+  let questions;
 
-  const count = s.questionCount === 'all' ? questions.length : Math.min(s.questionCount, questions.length);
-  State.quizQuestions = questions.slice(0, count).map(q => {
-    // Find the correct option text before shuffling
+  if (s.orderMode === 'random') {
+    // Random: shuffle all, take first `count`
+    questions = shuffle([...State.allQuestions]).slice(0, count);
+  } else {
+    // Sequential: take the selected group's slice
+    const g = s.selectedGroup || 0;
+    const from = g * count;
+    const to   = Math.min(from + count, total);
+    questions = State.allQuestions.slice(from, to);
+  }
+
+  // Apply option shuffling
+  State.quizQuestions = questions.map(q => {
     const correctOpt = q.options.find(o => o.letter === q.answer);
-
     let opts = [...q.options];
     if (s.shuffleOptions) opts = shuffle(opts);
-
-    // Re-assign letters A/B/C/D based on new positions
-    const ABCD = ['A', 'B', 'C', 'D'];
-    opts = opts.map((o, i) => ({ ...o, letter: ABCD[i] || o.letter }));
-
-    // Find new letter of the correct answer after shuffle
-    const newCorrectLetter = opts.find(o => o.text === correctOpt.text)?.letter || opts[0].letter;
-
-    return { ...q, options: opts, answer: newCorrectLetter };
+    const ALL_LETTERS = ['A','B','C','D','E','F','G','H'];
+    opts = opts.map((o, i) => ({ ...o, letter: ALL_LETTERS[i] || o.letter }));
+    const newCorrect = opts.find(o => o.text === correctOpt?.text)?.letter || opts[0].letter;
+    return { ...q, options: opts, answer: newCorrect };
   });
 
-  // Reset state
   State.current = {
     index: 0,
     score: 0,
@@ -271,9 +347,7 @@ function startQuiz() {
     answered: false,
   };
 
-  // Save settings
   localStorage.setItem('qmp_settings', JSON.stringify(s));
-
   showScreen('screen-quiz');
   renderQuestion();
 }
@@ -281,7 +355,7 @@ function startQuiz() {
 // ═══════════════════════════════════════════════════════
 //  QUIZ RENDERING
 // ═══════════════════════════════════════════════════════
-const LETTERS = ['A', 'B', 'C', 'D'];
+const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
 
 function renderQuestion() {
   const { index } = State.current;
@@ -291,6 +365,15 @@ function renderQuestion() {
   // Top bar
   document.getElementById('quizProgressText').textContent = `Savol ${index + 1} / ${total}`;
   document.getElementById('quizScore').textContent = `${State.current.score} ball`;
+
+  // Show group info in sequential mode
+  const s = State.settings;
+  const qCount = s.questionCount === 'all' ? State.allQuestions.length : parseInt(s.questionCount);
+  if (s.orderMode === 'sequential' && qCount < State.allQuestions.length) {
+    const g = s.selectedGroup || 0;
+    document.getElementById('quizProgressText').textContent =
+      `${g+1}-guruh · ${index + 1}/${total}`;
+  }
 
   // Progress bar
   document.getElementById('progressBarFill').style.width = `${(index / total) * 100}%`;
@@ -575,36 +658,26 @@ function retryQuiz() {
 function retryErrors() {
   if (State.errorQuestions.length === 0) return;
   State.errorOnlyMode = true;
-
-  // Use error questions as the quiz
   const s = State.settings;
   let questions = [...State.errorQuestions];
-  if (s.shuffleQuestions) questions = shuffle(questions);
+  // Always shuffle order when retrying errors
+  questions = shuffle(questions);
 
   State.quizQuestions = questions.map(q => {
     const correctOpt = q.options.find(o => o.letter === q.answer);
-
     let opts = [...q.options];
     if (s.shuffleOptions) opts = shuffle(opts);
-
-    const ABCD = ['A', 'B', 'C', 'D'];
-    opts = opts.map((o, i) => ({ ...o, letter: ABCD[i] || o.letter }));
-
-    const newCorrectLetter = opts.find(o => o.text === correctOpt.text)?.letter || opts[0].letter;
-
-    return { ...q, options: opts, answer: newCorrectLetter };
+    const ALL_LETTERS = ['A','B','C','D','E','F','G','H'];
+    opts = opts.map((o, i) => ({ ...o, letter: ALL_LETTERS[i] || o.letter }));
+    const newCorrect = opts.find(o => o.text === correctOpt?.text)?.letter || opts[0].letter;
+    return { ...q, options: opts, answer: newCorrect };
   });
 
   State.current = {
-    index: 0,
-    score: 0,
-    answers: [],
-    timerInterval: null,
-    timeLeft: s.timePerQuestion,
-    questionStartTime: Date.now(),
-    answered: false,
+    index: 0, score: 0, answers: [],
+    timerInterval: null, timeLeft: s.timePerQuestion,
+    questionStartTime: Date.now(), answered: false,
   };
-
   showScreen('screen-quiz');
   renderQuestion();
 }
@@ -638,9 +711,13 @@ function shuffle(arr) {
     }
     const savedSettings = localStorage.getItem('qmp_settings');
     if (savedSettings) {
-      Object.assign(State.settings, JSON.parse(savedSettings));
+      const parsed = JSON.parse(savedSettings);
+      // migrate old shuffleQuestions → orderMode
+      if (parsed.shuffleQuestions !== undefined && parsed.orderMode === undefined) {
+        parsed.orderMode = parsed.shuffleQuestions ? 'random' : 'sequential';
+        delete parsed.shuffleQuestions;
+      }
+      Object.assign(State.settings, parsed);
     }
-  } catch (e) {
-    // ignore
-  }
+  } catch (e) { /* ignore */ }
 })();

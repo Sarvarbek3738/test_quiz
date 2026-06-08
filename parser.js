@@ -31,15 +31,42 @@
 
 const ABCD = ['A','B','C','D'];
 
-/** Map 1-4 / a-d to A-D */
+/**
+ * Variant harflarini normallashtirish.
+ * Qo'llab-quvvatlanadigan harflar:
+ *   Raqamlar: 1→A, 2→B, 3→C, 4→D
+ *   Kichik: a→A, b→B, c→C, d→D
+ *   Lotin V→B (ba'zi O'zbek testlarida B o'rniga V ishlatiladi)
+ *   G→C, H→D (lotin alternativlari)
+ *   To'g'ridan-to'g'ri: A, B, C, D → o'zgarishsiz
+ */
 function normLetter(l) {
-  const m = {'1':'A','2':'B','3':'C','4':'D','a':'A','b':'B','c':'C','d':'D'};
-  return m[l] || (l ? l.toUpperCase() : null);
+  if (!l) return null;
+  const m = {
+    '1':'A','2':'B','3':'C','4':'D',
+    'a':'A','b':'B','c':'C','d':'D',
+    'A':'A','B':'B','C':'C','D':'D',
+    // O'zbek testlarida lotin harflari: V=B, G=C, H=D
+    'v':'B','V':'B',
+    'g':'C',
+    // E, F variantlari ham A-D ga qaytariladi (pozitsiya asosida)
+  };
+  return m[l] || l.toUpperCase();
+}
+
+/**
+ * Variant indeksidan standart ABCD harfiga aylantirish.
+ * 5+ variantlar uchun E→E, F→F (quizda ko'rsatiladi)
+ */
+function positionToLetter(idx) {
+  const letters = ['A','B','C','D','E','F','G','H'];
+  return letters[idx] || String.fromCharCode(65 + idx);
 }
 
 /** Build a question object safely */
 function makeQ(question, options, answerLetter, noAnswerFound) {
   if (!question || options.length < 2) return null;
+  // 5+ variantlarda ham ishlash uchun options 4 ta bilan cheklanmaydi
   return {
     question: question.trim(),
     options,
@@ -48,9 +75,10 @@ function makeQ(question, options, answerLetter, noAnswerFound) {
   };
 }
 
-/** Re-assign A/B/C/D letters by position (used after building option arrays) */
+/** Re-assign A/B/C/D/E... letters by position (used after building option arrays) */
 function reletter(options) {
-  return options.map((o, i) => ({ ...o, letter: ABCD[i] || o.letter }));
+  const letters = ['A','B','C','D','E','F','G','H'];
+  return options.map((o, i) => ({ ...o, letter: letters[i] || o.letter }));
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -60,6 +88,13 @@ function reletter(options) {
 /**
  * Detect and strip correct-answer markers from a variant text.
  * Returns { isCorrect, cleanText }
+ *
+ * Supported patterns (rasmdan olingan misollar):
+ *   A. *F. Naytingeyl;        → * prefix
+ *   C. * 1912 yil             → * prefix + bo'sh joy
+ *   D. *"ham"birga "shira"sut → * prefix + qo'shtirnoq
+ *   B. *1925 yil              → * prefix
+ *   A. shafqatli inson;       → oddiy (to'g'ri emas)
  */
 function detectCorrectMarker(raw) {
   if (!raw) return { isCorrect: false, cleanText: '' };
@@ -78,7 +113,9 @@ function detectCorrectMarker(raw) {
     t = t.replace(/^\[[^\]]+\]\s*/, '').trim();
   }
 
-  // ── Prefix symbols: * / # + ! > -> => @ $ % -- ──
+  // ── Prefix symbols: * / # + ! > -> => @ $ % --
+  //    Muhim: * dan keyin bo'sh joy ham bo'lishi mumkin: "* 12 may" yoki "*12 may"
+  //    Shuningdek * dan keyin darhol harf/raqam/qo'shtirnoq kelishi mumkin: *F. / *"ham"
   if (/^(\*+|\/+|#+|\++|!+|->|=>|>+|@+|\$+|%+|--+)\s*/.test(t)) {
     ok = true;
     t = t.replace(/^(\*+|\/+|#+|\++|!+|->|=>|>+|@+|\$+|%+|--+)\s*/, '').trim();
@@ -107,6 +144,13 @@ function detectCorrectMarker(raw) {
     ok = true;
     t = t.replace(/:\s*\S+\s*$/, '').trim();
   }
+
+  // ── Trailing punctuation clean-up ──
+  // Nuqta-vergul, nuqta, vergul, yo'g'on nuqta, o'zbek qo'shtirnoq oxirlari (»; ».)
+  // Faqat tozalash — marker belgisi emas
+  t = t.replace(/[»›"')\]]*[;:,\.\s]+$/, '').trim();
+  // Agar faqat » bilan tugasa uni ham olib tashlaymiz
+  t = t.replace(/[»›]+$/, '').trim();
 
   return { isCorrect: ok, cleanText: t };
 }
@@ -201,26 +245,74 @@ function parseF2(text) {
   const lines = text.split(/\r?\n/);
   let i = 0;
 
+  /**
+   * Variant qatori ekanligini aniqlash.
+   * Qo'llab-quvvatlanadiganlar:
+   *   A. / A) / A- / a. / a) / 1. / 1) — bo'sh joy bilan yoki bo'shloqsiz
+   *   E. / F. / V) / G) / H) — 5+ variantlar, lotin alternativlari
+   *   "A text" / "B text" — nuqtasiz, bo'sh joy bilan
+   */
+  function isOptionLine(l) {
+    // A-H, a-h, 1-8, V, G harflari + nuqta/qavs/tire (bo'sh joy ixtiyoriy)
+    if (/^[A-Ha-h1-8VvGgHh]\s*[\.\)\-]/.test(l)) return true;
+    // "A text" (nuqtasiz, 1-3 bo'sh joy bilan, lekin raqam+nuqta savol boshi bo'lmasin)
+    if (/^[A-Ha-h][  ]{1,3}\S/.test(l) && !/^\d/.test(l)) return true;
+    return false;
+  }
+
+  /**
+   * Variant qatorini parse qilish → { rawLetter, rawText }
+   */
+  function parseOptionLine(l) {
+    // A. / A) / A- (bo'sh joy bor yoki yo'q)
+    let m = l.match(/^([A-Ha-h1-8VvGg])\s*[\.\)\-]\s*([\s\S]*)/);
+    if (m) return { rawLetter: m[1], rawText: m[2].trimStart() };
+    // "A text" (nuqtasiz, faqat bo'sh joy)
+    m = l.match(/^([A-Ha-h])[  ]{1,3}(\S[\s\S]*)/);
+    if (m) return { rawLetter: m[1], rawText: m[2] };
+    return null;
+  }
+
+  /**
+   * Keyingi qator variant davomi ekanligini tekshirish.
+   * Variant matni ko'p qatorga o'ralgan bo'lishi mumkin.
+   * Lekin yangi savol yoki yangi variant boshlansa davom emas.
+   */
+  function isContinuationLine(l) {
+    if (!l) return false;
+    if (isOptionLine(l)) return false;                     // yangi variant
+    if (/^\d+\s*[\.\)\-]/.test(l)) return false;          // yangi savol raqami
+    if (/^(?:savol|question|q|javob|answer)\s*\d*\s*[:\.]/i.test(l)) return false;
+    // Mavzu sarlavhasi (katta harf bloki) — yangi bo'lim
+    if (/^Mavzu\s*[:\"\«]/i.test(l)) return false;
+    return true;
+  }
+
   while (i < lines.length) {
     const line = lines[i].trim();
 
-    // Question starters
+    // Savol boshlash:
+    // "1. Savol?" — raqam + nuqta + bo'sh joy (standart)
+    // "107.  Savol?" — raqam + nuqta + ko'p bo'sh joy (Word dan nusxa)
+    // "1) Savol?" / "1- Savol?" / "1: Savol?"
     const qMatch =
-      line.match(/^(\d+)\s*[\.\)\-\:]\s+(.+)/) ||           // 1. / 1) / 1- / 1:
+      line.match(/^(\d+)\s*[\.\)\-\:]\s+(.+)/) ||           // 1. / 1) / 1- / 1: (bo'sh joy bilan)
+      line.match(/^(\d+)\s*[\.\)\-\:]\s*([^\s].+)/) ||      // 1.Savol (bo'sh joysiz, lekin matn bor)
       line.match(/^(?:savol|question|q)\s*\d*\s*[:\.]\s*(.+)/i) || // Savol: / Q:
       line.match(/^(?:savol|question|q)\s*\d+\s*(.+)/i);    // Savol 1 text
 
     if (!qMatch) { i++; continue; }
 
     let questionText = (qMatch[2] || qMatch[1] || '').trim();
-    // Multi-line question: collect continuation lines (no option prefix)
+
+    // Ko'p qatorli savol matni (masalan 1, 3, 4-savollar rasmda 2 qatorga o'ralgan)
     i++;
     while (i < lines.length) {
       const next = lines[i].trim();
       if (!next) break;
-      if (/^[A-Da-d1-4][\.\)\-]\s/.test(next)) break;
-      if (/^(?:savol|question|q|javob|answer)\s*\d*\s*[:\.]/i.test(next)) break;
+      if (isOptionLine(next)) break;
       if (/^\d+\s*[\.\)\-]\s/.test(next)) break;
+      if (/^(?:savol|question|q|javob|answer)\s*\d*\s*[:\.]/i.test(next)) break;
       questionText += ' ' + next;
       i++;
     }
@@ -232,25 +324,37 @@ function parseF2(text) {
       const ol = lines[i].trim();
       if (!ol) { i++; break; }
 
-      // Standalone answer line
+      // Standalone "Javob: C" qatori
       const ansLine = detectAnswerLine(ol);
       if (ansLine) { answerLetter = ansLine; i++; continue; }
 
-      // Option: A) / A. / A- / a) / 1) / 1.
-      const optMatch = ol.match(/^([A-Da-d1-4])\s*[\.\)\-]\s*(.*)/);
-      if (optMatch) {
-        const letter = normLetter(optMatch[1]);
-        const { isCorrect, cleanText } = detectCorrectMarker(optMatch[2]);
+      const parsed = parseOptionLine(ol);
+      if (parsed) {
+        const letter = normLetter(parsed.rawLetter);
+        let rawText = parsed.rawText;
+
+        // Ko'p qatorli variant: keyingi qatorlar shu variantning davomi bo'lishi mumkin
+        // Masalan: "D.Parvarish jarayonida tozalik, atrof-muhit, ovqatlanishga ahamiyat"
+        //          "berilmaganligidan."   ← davom
+        i++;
+        while (i < lines.length) {
+          const cont = lines[i].trim();
+          if (!isContinuationLine(cont)) break;
+          rawText += ' ' + cont;
+          i++;
+        }
+
+        const { isCorrect, cleanText } = detectCorrectMarker(rawText);
         if (isCorrect && !answerLetter) answerLetter = letter;
         options.push({ letter, text: cleanText });
-        i++;
       } else {
+        // Hech qaysi patternda mos kelmasa keyingiga o'tamiz
         break;
       }
     }
 
     if (options.length >= 2) {
-      // All-caps fallback
+      // Fallback: agar bitta variant katta harf bilan yozilgan bo'lsa
       if (!answerLetter) {
         const caps = options.filter(o => o.text.length > 3 && o.text === o.text.toUpperCase());
         if (caps.length === 1) answerLetter = caps[0].letter;
@@ -270,12 +374,25 @@ function parseF5(text) {
   const blocks = text.split(/\n{2,}/);
   const questions = [];
 
+  function isOptLine(l) {
+    if (/^[A-Ha-h1-8VvGg]\s*[\.\)\-]/.test(l)) return true;
+    if (/^[A-Ha-h][  ]{1,3}\S/.test(l) && !/^\d/.test(l)) return true;
+    return false;
+  }
+  function parseOptLine(l) {
+    let m = l.match(/^([A-Ha-h1-8VvGg])\s*[\.\)\-]\s*([\s\S]*)/);
+    if (m) return { rawLetter: m[1], rawText: m[2].trimStart() };
+    m = l.match(/^([A-Ha-h])[  ]{1,3}(\S[\s\S]*)/);
+    if (m) return { rawLetter: m[1], rawText: m[2] };
+    return null;
+  }
+
   for (const block of blocks) {
     const lines = block.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     if (lines.length < 3) continue;
 
-    // First line(s) = question, rest = options
-    const optStart = lines.findIndex(l => /^[A-Da-d1-4][\.\)]\s/.test(l) || /^\d[\.\)]\s/.test(l));
+    // Birinchi variant qatori qayerda?
+    const optStart = lines.findIndex(l => isOptLine(l));
     if (optStart < 1) continue;
 
     const questionText = lines.slice(0, optStart).join(' ');
@@ -283,17 +400,30 @@ function parseF5(text) {
 
     const options = [];
     let answerLetter = null;
+    let j = 0;
 
-    for (const ol of optLines) {
+    while (j < optLines.length) {
+      const ol = optLines[j];
       const ansLine = detectAnswerLine(ol);
-      if (ansLine) { answerLetter = ansLine; continue; }
+      if (ansLine) { answerLetter = ansLine; j++; continue; }
 
-      const m = ol.match(/^([A-Da-d1-4])\s*[\.\)]\s*(.*)/);
-      if (m) {
-        const letter = normLetter(m[1]);
-        const { isCorrect, cleanText } = detectCorrectMarker(m[2]);
+      const parsed = parseOptLine(ol);
+      if (parsed) {
+        let rawText = parsed.rawText;
+        const letter = normLetter(parsed.rawLetter);
+        j++;
+        // Ko'p qatorli variant davomini birlashtirish
+        while (j < optLines.length) {
+          const cont = optLines[j];
+          if (isOptLine(cont) || /^\d+\s*[\.\)\-]/.test(cont)) break;
+          rawText += ' ' + cont;
+          j++;
+        }
+        const { isCorrect, cleanText } = detectCorrectMarker(rawText);
         if (isCorrect && !answerLetter) answerLetter = letter;
         options.push({ letter, text: cleanText });
+      } else {
+        j++;
       }
     }
 
@@ -599,7 +729,14 @@ function parseTextContent(text) {
   if (isF9(t))  { const r = parseF9(t);  if (r.length) return r; }
   if (isF11(t)) { const r = parseF11(t); if (r.length) return r; }
 
-  // Priority 2: try all remaining formats, pick the one with most questions
+  // Priority 2: numbered format — agar matn "1." yoki "1)" bilan boshlansa
+  // "107.  Savol" yoki "1.Savol" kabi formatlar ham qo'llab-quvvatlanadi
+  if (/^\s*\d+\s*[\.\)\-]/.test(t)) {
+    const r = parseF2(t);
+    if (r.length >= 2) return r;
+  }
+
+  // Priority 3: try all remaining formats, pick the one with most questions
   const candidates = [
     parseF2(t),   // numbered / Savol: / Q:
     parseF7(t),   // pipe-separated
@@ -617,7 +754,14 @@ function parseTextContent(text) {
 }
 
 function parseTextContentWithBold(text) {
-  const processed = text.replace(/__BOLD__(.*?)__ENDBOLD__/g, (_, c) => `*${c}*`);
+  // __BOLD__...__ ENDBOLD__ → *...* ga aylantirish
+  // Bold matn to'g'ri javob marker sifatida ishlatiladi
+  const processed = text.replace(/__BOLD__([\s\S]*?)__ENDBOLD__/g, (_, c) => {
+    // Bold matn ichida allaqachon * bo'lsa ikki marta qo'ymaymiz
+    const inner = c.trim();
+    if (/^[\*#\+]/.test(inner)) return inner;
+    return `*${inner}`;
+  });
   return parseTextContent(processed);
 }
 
@@ -764,36 +908,91 @@ function parseHtmlTables(html) {
     const grid = rows.map(tr => Array.from(tr.querySelectorAll('td, th')).map(cellData));
     if (!grid.length || !grid[0].length) return;
 
-    const headerRow = grid[0].map(c => c.text.toLowerCase().trim());
+    // ── Find header row ──────────────────────────────────────
+    // Scan ALL rows (not just first 3) for "to'g'ri javob" header.
+    // Some tables have a multi-line title before the actual header.
+    let headerRowIdx = -1;
+    let togrIdx = -1;
 
-    // Layout A: To'g'ri javob column
-    const togrIdx = headerRow.findIndex(h =>
-      /to['']?g['']?ri[\s_-]*javob|togri[\s_-]*javob|correct[\s_-]*answer|right[\s_-]*answer/i.test(h)
-    );
+    for (let ri = 0; ri < grid.length; ri++) {
+      const candidate = grid[ri].map(c => c.text.toLowerCase().trim());
+      const ti = candidate.findIndex(h =>
+        /to['']?g['']?ri[\s_-]*javob|togri[\s_-]*javob|correct[\s_-]*answer|right[\s_-]*answer/i.test(h)
+      );
+      if (ti >= 0) { headerRowIdx = ri; togrIdx = ti; break; }
+    }
+
+    // Fallback: no header found — use positional detection.
+    // Pattern: col0=№(number), col1=Savol(text), col2=Answer(short), col3-5=Alts
+    if (togrIdx < 0) {
+      for (let ri = 0; ri < Math.min(5, grid.length); ri++) {
+        const row = grid[ri];
+        if (!row || row.length < 4) continue;
+        const col0 = row[0] ? row[0].text.trim() : '';
+        const col1 = row[1] ? row[1].text.trim() : '';
+        const col2 = row[2] ? row[2].text.trim() : '';
+        const col3 = row[3] ? row[3].text.trim() : '';
+        // First data row: col0 is a number, col1 is question text (long), col2 is answer (short)
+        if (/^\d+$/.test(col0) && col1.length > 5 && col2.length > 0 && col3.length > 0) {
+          headerRowIdx = ri - 1; // header is the row before first data row (may be -1 = no header)
+          togrIdx = 2;
+          break;
+        }
+      }
+    }
+
+    // If headerRowIdx is still -1, start data from row 0
+    if (headerRowIdx < 0) headerRowIdx = 0;
+
+    const headerRow = (grid[headerRowIdx] || []).map(c => c.text.toLowerCase().trim());
+    const dataStartRow = togrIdx >= 0 ? headerRowIdx + 1 : headerRowIdx;
 
     if (togrIdx >= 0) {
       const savolIdx = headerRow.findIndex(h => /savol|question|so.?al/.test(h));
       const numIdx   = headerRow.findIndex(h => /^[№#]$|^no\.?$|^raqam$|^num/.test(h));
+      // qCol: use header if found, else positional (col 1 = savol)
       const qCol = savolIdx >= 0 ? savolIdx : (numIdx >= 0 ? numIdx + 1 : 1);
+
+      // Alt columns: everything after togrIdx
       const altIndices = [];
-      for (let c = togrIdx + 1; c < headerRow.length; c++) {
-        if (headerRow[c] && !/^[№#]$|^no\.?$|^raqam$|^num|savol|question/.test(headerRow[c]))
-          altIndices.push(c);
+      for (let c = togrIdx + 1; c < Math.max(headerRow.length, 6); c++) {
+        altIndices.push(c);
       }
 
-      for (let r = 1; r < grid.length; r++) {
+      const merged = [];
+
+      for (let r = dataStartRow; r < grid.length; r++) {
         const row = grid[r];
         if (!row || !row.length) continue;
-        const questionText = row[qCol] ? row[qCol].text : '';
-        if (!questionText || /^\d+$/.test(questionText)) continue;
-        const correctText = row[togrIdx] ? row[togrIdx].text : '';
-        if (!correctText) continue;
-        const alts = altIndices.map(ci => row[ci] ? row[ci].text : '').filter(v => v);
-        const allOpts = [correctText, ...alts].slice(0, 4);
-        const options = allOpts.map((text, i) => ({ letter: ABCD[i], text }));
+
+        const cell = (idx) => (idx >= 0 && idx < row.length && row[idx]) ? row[idx].text.trim() : '';
+
+        const corrCell = cell(togrIdx);
+        const qCell    = cell(qCol);
+
+        if (corrCell) {
+          const alts = altIndices.map(ci => cell(ci)).filter(v => v);
+          merged.push({ qText: qCell, correctText: corrCell, alts });
+          continue;
+        }
+
+        // Continuation: append question text to previous
+        if (qCell && merged.length > 0) {
+          merged[merged.length - 1].qText += ' ' + qCell;
+        }
+      }
+
+      for (const m of merged) {
+        const questionText = m.qText.trim();
+        if (!questionText) continue;
+        const allOpts = [m.correctText, ...m.alts].slice(0, 4);
+        const options = allOpts
+          .map((text, i) => ({ letter: ABCD[i], text: text.trim() }))
+          .filter(o => o.text);
         if (options.length >= 2)
           allQuestions.push({ question: questionText, options, answer: 'A', noAnswerFound: false });
       }
+      console.log(`  → Layout A: ${merged.length} rows → ${allQuestions.length} savol (jami)`);
       return;
     }
 
@@ -912,7 +1111,25 @@ async function parseDocx(file) {
         const result = await mammoth.convertToHtml({ arrayBuffer }, {
           styleMap: ['b => b', 'strong => strong'],
         });
+
+        // Debug: log table count and row counts
+        const debugDiv = document.createElement('div');
+        debugDiv.innerHTML = result.value;
+        const tables = debugDiv.querySelectorAll('table');
+        console.log(`[Parser] Jadvallar soni: ${tables.length}`);
+        tables.forEach((t, i) => {
+          const rows = t.querySelectorAll('tr');
+          console.log(`  Jadval ${i+1}: ${rows.length} qator`);
+          // Log first 3 rows headers
+          Array.from(rows).slice(0, 4).forEach((row, ri) => {
+            const cells = Array.from(row.querySelectorAll('td,th')).map(c => `"${c.textContent.trim().substring(0,20)}"`);
+            console.log(`    qator${ri}: [${cells.join(', ')}]`);
+          });
+        });
+
         const questions = parseHtmlContent(result.value);
+        console.log(`[Parser] Jami o'qilgan savollar: ${questions.length}`);
+
         if (questions.length > 0) { resolve(questions); return; }
         // Fallback: raw text
         const textResult = await mammoth.extractRawText({ arrayBuffer });
